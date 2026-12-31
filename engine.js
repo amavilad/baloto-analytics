@@ -14,11 +14,25 @@ function analyze(rows){
  let sbWindow=10,eligible=[];while(sbWindow>=0){let used=new Set(groups.flatMap(g=>g.slice(0,sbWindow).map(r=>r.sb)));eligible=Array.from({length:16},(_,i)=>i+1).filter(n=>!used.has(n));if(eligible.length)break;sbWindow--}let sbCounts=Array(17).fill(0);rows.forEach(r=>sbCounts[r.sb]++);
  return {seen,hist,range,subsets,blocked,h,s,m,pairs,order,sbWindow,eligible,sbCounts,totals};
 }
-function build(rows,used=[]){const a=analyze(rows), old=new Set(used), buckets=Array.from({length:9},()=>[]);let evaluated=0;
- for(let i=1;i<=39;i++)for(let j=i+1;j<=40;j++)for(let k=j+1;k<=41;k++)for(let l=k+1;l<=42;l++)for(let m=l+1;m<=43;m++){
- evaluated++;let n=[i,j,k,l,m],key=n.join('-');if(a.hist.has(key)||old.has(key))continue;let rec=n.filter(x=>a.seen.has(x)).length;if(rec>2)continue;let ev=n.filter(x=>x%2===0).length,low=n.filter(x=>x<=22).length,rc=Array(5).fill(0),ends=Array(10).fill(0);n.forEach(x=>{rc[a.range(x)]++;ends[x%10]++});let missing=rc.map((x,i)=>x===0?i:-1).filter(x=>x>=0);if(missing.length<1||missing.length>2||Math.max(...ends)>2)continue;let consecutive=n.slice(1).filter((x,i)=>x===n[i]+1).length;if(consecutive>1)continue;let level=0;if(missing.length===2)level=6;else if(missing[0]!==a.order[0])level=1;if(ends.filter(x=>x===2).length>1)level=Math.max(level,2);if(consecutive)level=Math.max(level,3);if(rec===2)level=Math.max(level,4);if(rec===2&&a.subsets(n,2).some(x=>a.blocked[0].has(x)))level=Math.max(level,5);if(ev<2||ev>3)level=Math.max(level,7);if(low<2||low>3)level=Math.max(level,8);
- let avg=f=>n.reduce((v,x)=>v+f(x),0)/5,div=0;for(let x=0;x<5;x++)for(let y=x+1;y<5;y++)div+=1/(1+a.pairs[n[x]][n[y]]);let score=.25*avg(x=>a.h[x])+.25*avg(x=>a.s[x])+.15*avg(x=>a.m[x])+.15*avg(x=>Math.max(0,a.s[x]-a.h[x]))+.10*div/10+.10*(1-(Math.abs(ev-2.5)+Math.abs(low-2.5))/5);buckets[level].push({n,score,missing,rec,level});
- }
- let level=buckets.findIndex(b=>b.length);if(level<0)return {evaluated,level,count:0,top:[],a};let pool=buckets[level].sort((x,y)=>y.score-x.score);return {evaluated,level,count:pool.length,top:pool.slice(0,Math.ceil(pool.length*.1)),a};}
-function pick(result){let p=result.top[Math.floor(Math.random()*result.top.length)];if(!p)return null;let a=result.a,w=a.eligible.map(n=>a.sbCounts[n]+1),r=Math.random()*w.reduce((x,y)=>x+y,0),sb=a.eligible.find((n,i)=>(r-=w[i])<0)||a.eligible.at(-1);return {...p,sb};}
-if(typeof module!=='undefined')module.exports={analyze,build,pick};
+// Las reglas originales conservan sus exclusiones y niveles de flexibilización.
+function ruleCheck(a,n,sb,used=new Set()){
+ const key=n.join('-'), rec=n.filter(x=>a.seen.has(x)).length,ev=n.filter(x=>x%2===0).length,low=n.filter(x=>x<=22).length,rc=[0,0,0,0,0],ends=Array(10).fill(0);n.forEach(x=>{rc[a.range(x)]++;ends[x%10]++});
+ const missing=rc.map((x,i)=>x===0?i:-1).filter(x=>x>=0), consecutive=n.slice(1).filter((x,i)=>x===n[i]+1).length,hard=[],notes=[];
+ if(a.hist.has(key))hard.push('Combinación ya sorteada');if(used.has(key))hard.push('Combinación ya registrada');if(rec>2)hard.push('Más de dos números recientes');if(missing.length<1||missing.length>2)hard.push('Debe omitir una o dos franjas');if(Math.max(...ends)>2)hard.push('Más de dos terminaciones iguales');if(consecutive>1)hard.push('Más de una pareja consecutiva');
+ let level=0;function mark(l,t){level=Math.max(level,l);notes.push(t)}
+ if(missing.length===2)mark(6,'Dos franjas omitidas');else if(missing[0]!==a.order[0])mark(1,'Franja omitida alternativa');if(ends.filter(x=>x===2).length>1)mark(2,'Dos parejas de terminaciones');if(consecutive)mark(3,'Una pareja consecutiva');if(rec===2)mark(4,'Dos números recientes');if(rec===2&&a.subsets(n,2).some(x=>a.blocked[0].has(x)))mark(5,'Pareja reciente');if(ev<2||ev>3)mark(7,'Paridad fuera de 2–3');if(low<2||low>3)mark(8,'Altos/bajos fuera de 2–3');
+ const sbOK=sb==null||a.eligible.includes(sb);if(!sbOK)notes.push('SB fuera de ventana original');
+ return {level,missing,rec,hard,notes,sbOK,score:Math.max(0,100-7*level-18*hard.length-(sbOK?0:15))};
+}
+function model(rows,game='B',weight=65){return {a:analyze(rows),p:profile(rows,game),game,weight:Math.max(0,Math.min(100,weight))};}
+function grade(m,n,sb,used=new Set()){const rules=ruleCheck(m.a,n,sb,used),history=describe(m.p,n,sb);return {rules,history,total:(m.weight*rules.score+(100-m.weight)*history.total)/100};}
+function build(rows,used=[],game='B',weight=65){const m=model(rows,game,weight),a=m.a,old=new Set(used);let evaluated=0,level=9,pool=[];
+ // Primero se conserva el mejor nivel original. Solo se puntúan candidatos de ese nivel.
+ for(let i=1;i<=39;i++)for(let j=i+1;j<=40;j++)for(let k=j+1;k<=41;k++)for(let l=k+1;l<=42;l++)for(let v=l+1;v<=43;v++){
+ evaluated++;const n=[i,j,k,l,v],key=n.join('-');if(a.hist.has(key)||old.has(key))continue;const r=ruleCheck(a,n,null);if(r.hard.length||r.level>level)continue;if(r.level<level){level=r.level;pool=[]}pool.push({n,...r});}
+ if(!pool.length)return {evaluated,level:-1,count:0,top:[],a,m};
+ const sb=a.eligible.reduce((best,x)=>sbScore(m.p,x)>sbScore(m.p,best)?x:best,a.eligible[0]);
+ for(const p of pool){p.sb=sb;p.score=grade(m,p.n,sb).total;}
+ pool.sort((x,y)=>y.score-x.score);const top=pool.slice(0,Math.ceil(pool.length*.1)),cutoff=top.at(-1).score;return {evaluated,level,count:pool.length,top,a,m,cutoff};}
+function pick(result){if(!result.top.length)return null;const p=result.top[Math.floor(Math.random()*result.top.length)], options=result.a.eligible.map(sb=>({sb,score:p.score+(100-result.m.weight)/100*.10*(sbScore(result.m.p,sb)-sbScore(result.m.p,p.sb))})).filter(x=>x.score>=result.cutoff-1e-9);const chosen=options[Math.floor(Math.random()*options.length)]||{sb:p.sb,score:p.score};return {...p,...chosen};}
+if(typeof module!=='undefined'){Object.assign(global,require('./stats.js'));module.exports={analyze,ruleCheck,model,grade,build,pick};}
